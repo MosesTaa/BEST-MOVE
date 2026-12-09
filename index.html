@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#090b10">
+<title>Checkers AI</title>
+<style>
+:root{color-scheme:dark;--bg:#090b10;--panel:#11151d;--panel2:#171d27;--line:#252d3a;--muted:#8993a4;--text:#eef2f8;--accent:#7c9cff;--green:#65d6a0;--red:#ff7777}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#1b2740 0,transparent 48%),var(--bg);color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;min-height:100vh;display:flex;justify-content:center}
+.app{width:min(100%,780px);min-height:100vh;display:flex;flex-direction:column;padding:0 18px}
+header{height:76px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);flex-shrink:0}
+.logo{width:40px;height:40px;border-radius:13px;background:linear-gradient(145deg,#25334f,#111a2c);border:1px solid #34445f;display:grid;place-items:center;font-size:21px}
+.brand{font-weight:750;letter-spacing:.2px}.sub{font-size:12px;color:var(--muted);margin-top:1px}
+.status{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--green);font-size:12px;background:#10251f;border:1px solid #204536;padding:6px 10px;border-radius:99px}
+.dot{width:7px;height:7px;background:var(--green);border-radius:50%}
+.toolbar{display:flex;gap:9px;padding:14px 0;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:9px 13px;color:var(--text);background:var(--panel2);transition:.15s}
+button:hover{border-color:#52678c;background:#202a3b}button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:#294477;border-color:#3e5f9c}button.primary:hover{background:#34558e}
+button.subtle{background:transparent;color:#b9c2d1}
+#chat{flex:1;overflow:auto;padding:8px 0 20px;display:flex;flex-direction:column;gap:16px;min-height:260px}
+.message{max-width:88%;display:flex;flex-direction:column;gap:5px;animation:appear .18s ease-out}
+@keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.message.ai{align-self:flex-start}.message.user{align-self:flex-end}
+.meta{font-size:11px;color:var(--muted);padding:0 4px;letter-spacing:.5px;text-transform:uppercase}
+.bubble{padding:13px 15px;border:1px solid var(--line);border-radius:15px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere}
+.user .bubble{background:#1b2b47;border-color:#2b4269;border-bottom-right-radius:5px}
+.ai .bubble{border-bottom-left-radius:5px}
+.move{font-size:21px;font-weight:800;letter-spacing:.4px;color:#a9c1ff}
+.note{font-size:12px;color:var(--muted);margin-top:4px}
+.composer{border-top:1px solid var(--line);padding:16px 0 22px;background:linear-gradient(transparent,var(--bg) 18%)}
+.hint{font-size:12px;color:var(--muted);margin:0 0 9px 2px}
+.entry{display:flex;gap:9px}
+input{min-width:0;flex:1;background:#111722;border:1px solid #303b4c;border-radius:12px;padding:14px;color:var(--text);font:inherit;outline:none}
+input:focus{border-color:#718fca;box-shadow:0 0 0 3px #718fca20}
+input::placeholder{color:#687487}
+.send{min-width:54px;display:grid;place-items:center;font-size:18px}
+.footer{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#687386;padding-top:10px}
+.typing{display:flex;gap:5px;align-items:center;padding:3px 0}
+.typing span{width:6px;height:6px;border-radius:50%;background:#8ea4ce;animation:pulse 1s infinite}
+.typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}
+@keyframes pulse{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+.error{color:#ff9a9a}.success{color:var(--green)}
+@media(max-width:520px){.app{padding:0 13px}header{height:68px}.message{max-width:94%}.toolbar button{font-size:13px;padding:8px 10px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">♟</div>
+    <div><div class="brand">Checkers AI</div><div class="sub">American / English · 8×8 · Text mode</div></div>
+    <div class="status" id="status"><span class="dot"></span><span>Connecting</span></div>
+  </header>
+  <div class="toolbar">
+    <button class="primary" id="newGame">＋ New game</button>
+    <button class="subtle" id="undo" disabled>↶ Undo turn</button>
+    <button class="subtle" id="clear">Clear chat</button>
+  </div>
+  <main id="chat" aria-live="polite"></main>
+  <section class="composer">
+    <p class="hint" id="hint">Enter Black's move, for example <b>9-13</b> or <b>22x15</b>.</p>
+    <form class="entry" id="moveForm">
+      <input id="moveInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type Black's move…" aria-label="Black's move">
+      <button class="primary send" id="send" aria-label="Send move">➤</button>
+    </form>
+    <div class="footer"><span>White is played automatically by the engine.</span><span>Moves use squares 1–32.</span></div>
+  </section>
+</div>
+<script>
+const API = "https://checkersengine.connectorbay.com/v1/tools/";
+let gameState = null, busy = false, gameOver = false, history = [], turnSnapshot = null;
+const chat = document.getElementById("chat"), input = document.getElementById("moveInput");
+const statusEl = document.getElementById("status"), sendBtn = document.getElementById("send");
+const undoBtn = document.getElementById("undo"), hintEl = document.getElementById("hint");
+
+function setStatus(label, online=true){
+  statusEl.innerHTML = `<span class="dot"></span><span>${label}</span>`;
+  statusEl.style.color = online ? "var(--green)" : "var(--red)";
+  statusEl.style.background = online ? "#10251f" : "#2b171a";
+  statusEl.style.borderColor = online ? "#204536" : "#603039";
+}
+function addMessage(who, text, kind=""){
+  const wrap=document.createElement("div"); wrap.className="message "+who;
+  const meta=document.createElement("div"); meta.className="meta"; meta.textContent=who==="ai"?"CHECKERS AI · WHITE":"YOU · BLACK";
+  const bubble=document.createElement("div"); bubble.className="bubble "+kind; bubble.textContent=text;
+  wrap.append(meta,bubble); chat.appendChild(wrap); chat.scrollTop=chat.scrollHeight;
+}
+function addMoveMessage(move, detail=""){
+  const wrap=document.createElement("div"); wrap.className="message ai";
+  const meta=document.createElement("div"); meta.className="meta"; meta.textContent="CHECKERS AI · WHITE";
+  const bubble=document.createElement("div"); bubble.className="bubble";
+  const m=document.createElement("div"); m.className="move"; m.textContent=move;
+  bubble.appendChild(m);
+  if(detail){const n=document.createElement("div");n.className="note";n.textContent=detail;bubble.appendChild(n);}
+  wrap.append(meta,bubble);chat.appendChild(wrap);chat.scrollTop=chat.scrollHeight;
+}
+function typing(on){
+  const old=document.getElementById("typing"); if(old)old.remove();
+  if(on){const w=document.createElement("div");w.id="typing";w.className="message ai";w.innerHTML='<div class="meta">CHECKERS AI · ANALYSING</div><div class="bubble"><div class="typing"><span></span><span></span><span></span></div></div>';chat.appendChild(w);chat.scrollTop=chat.scrollHeight;}
+}
+async function api(tool, body){
+  const response=await fetch(API+tool,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  let data; try{data=await response.json()}catch{throw new Error("The engine returned an unreadable response.");}
+  if(!response.ok || data.ok===false) throw new Error(data.error?.message || data.error?.detail || data.message || `Engine request failed (${response.status}).`);
+  return data;
+}
+function findState(obj, depth=0){
+  if(!obj || typeof obj!=="object" || depth>5)return null;
+  if(Array.isArray(obj.board)&&obj.board.length===64&&typeof obj.current_player==="string")return obj;
+  for(const k of ["state","game","result","data","output"]){const found=findState(obj[k],depth+1);if(found)return found;}
+  return null;
+}
+function findMove(obj, depth=0){
+  if(!obj||typeof obj!=="object"||depth>5)return null;
+  if(Number.isInteger(obj.from)&&Number.isInteger(obj.to))return obj;
+  for(const k of ["move","best_move","result","data","output"]){const found=findMove(obj[k],depth+1);if(found)return found;}
+  return null;
+}
+function idxToSquare(index){
+  const row=Math.floor(index/8), col=index%8;
+  if((row+col)%2===0) return null;
+  return row*4+Math.floor(col/2)+1;
+}
+function squareToIdx(square){
+  if(!Number.isInteger(square)||square<1||square>32)return null;
+  const row=Math.floor((square-1)/4), offset=(square-1)%4;
+  const col=(row%2===0)?offset*2+1:offset*2;
+  return row*8+col;
+}
+function formatHop(from,to){
+  const a=idxToSquare(from),b=idxToSquare(to);
+  const capture=Math.abs(Math.floor(from/8)-Math.floor(to/8))===2;
+  return `${a}${capture?"x":"-"}${b}`;
+}
+function parseMove(text){
+  const cleaned=text.trim().replace(/[–—]/g,"-").replace(/\s+/g,"");
+  if(!/^\d{1,2}[-xX]\d{1,2}([xX]\d{1,2})*$/.test(cleaned))return null;
+  const parts=cleaned.split(/[-xX]/).map(Number);
+  if(parts.some(n=>!Number.isInteger(n)||n<1||n>32))return null;
+  return {parts, capture:/x/i.test(cleaned)};
+}
+function getStatus(result){return result.status || result.result?.status || result.data?.status || ""}
+function updateState(result){
+  const s=findState(result); if(!s)throw new Error("The engine response did not include a game state.");
+  gameState=s; return s;
+}
+function isBlackTurn(){return gameState && gameState.current_player==="b";}
+function setBusy(value){
+  busy=value;input.disabled=value||gameOver;sendBtn.disabled=value||gameOver;
+  document.getElementById("newGame").disabled=value;undoBtn.disabled=value||history.length===0;
+  if(!value&&!gameOver)input.focus();
+}
+async function startGame(){
+  if(busy)return;
+  setBusy(true);gameOver=false;history=[];turnSnapshot=null;chat.innerHTML="";
+  setStatus("Starting game");
+  try{
+    const result=await api("new_game",{first_player:"b"});
+    updateState(result);
+    if(gameState.current_player!=="b")throw new Error("The engine did not start with Black to move.");
+    addMessage("ai","New game started. You are Black; I am White. Enter your first move using square numbers 1–32, for example 9-13.");
+    setStatus("Black to move");hintEl.innerHTML='Enter Black\'s move, for example <b>9-13</b> or <b>22x15</b>.';
+  }catch(e){addMessage("ai","I couldn't start a game: "+e.message,"error");setStatus("Engine unavailable",false);}
+  finally{setBusy(false);}
+}
+async function applyBlackMove(parsed, original){
+  history.push(JSON.parse(JSON.stringify(gameState)));
+  let currentFrom=null;
+  for(let i=0;i<parsed.parts.length-1;i++){
+    const from=squareToIdx(parsed.parts[i]),to=squareToIdx(parsed.parts[i+1]);
+    if(from===null||to===null)throw new Error("Use valid playable squares from 1 to 32.");
+    if(i>0&&from!==currentFrom)throw new Error("For a multiple jump, each hop must continue from the previous landing square.");
+    const result=await api("make_move",{state:gameState,move:{from,to}});
+    const status=getStatus(result);
+    if(status==="invalid_move"||result.valid===false)throw new Error(`Illegal hop ${parsed.parts[i]}-${parsed.parts[i+1]}. Check the move and mandatory-capture rules.`);
+    updateState(result); currentFrom=to;
+    if(status==="win"){gameOver=true;addMessage("user",original);addMessage("ai","Game over. Black has won.");return;}
+    if(i<parsed.parts.length-2 && gameState.current_player!=="b")throw new Error("That move ended before the full sequence. Enter each complete multi-jump in one message.");
+  }
+  if(gameState.current_player==="b"){
+    throw new Error("A capture sequence is not complete. Enter the remaining jump(s), starting from the landing square.");
+  }
+  addMessage("user",original);
+  if(gameState.current_player!=="w")throw new Error("The engine returned an unexpected turn state.");
+}
+async function playWhite(){
+  let hops=0, sequence=[], finalStatus="";
+  while(gameState.current_player==="w" && hops<20){
+    const ai=await api("ai_move",{state:gameState,difficulty:"hard"});
+    const move=findMove(ai); if(!move)throw new Error("The engine did not return a White move.");
+    const before=gameState;
+    const applied=await api("make_move",{state:gameState,move:{from:move.from,to:move.to}});
+    const status=getStatus(applied);
+    finalStatus=status;
+    if(status==="invalid_move")throw new Error("The engine proposed a move that its rules validator rejected.");
+    updateState(applied);
+    sequence.push(formatHop(move.from,move.to)); hops++;
+    if(status==="win"||gameState.current_player==="b")break;
+    if(gameState===before)throw new Error("The engine did not advance the position.");
+  }
+  if(hops>=20)throw new Error("The engine returned an unexpectedly long capture sequence. Please restart.");
+  if(sequence.length)addMoveMessage(sequence.join(" "),gameState.current_player==="b"?"Your turn. Enter Black's move.":"Game finished.");
+  if(gameState.current_player==="b"&&!gameOver){setStatus("Black to move");hintEl.innerHTML='Your turn. Enter Black\'s next move.';}
+  else if(gameState.current_player==="w"||getStatus({status:"win"})){gameOver=true;setStatus("Game over",false);addMessage("ai","Game over. No further moves are available.");}
+}
+async function submitMove(text){
+  if(busy||gameOver||!gameState)return;
+  const parsed=parseMove(text);
+  if(!parsed){addMessage("ai","I couldn't read that move. Use notation like 9-13 for a move or 22x15 for a capture. For multiple jumps, enter the full sequence, such as 10x17x26.");return;}
+  if(!isBlackTurn()){addMessage("ai","It's not Black's turn yet.");return;}
+  setBusy(true);setStatus("Checking move");typing(true);
+  try{
+    await applyBlackMove(parsed,text.trim());
+    if(!gameOver){
+      setStatus("Analysing White");
+      await playWhite();
+    }
+  }catch(e){
+    // Restore the position before this submitted turn if the engine rejected any hop.
+    if(history.length){gameState=history.pop();}
+    addMessage("ai",e.message,"error");
+    if(gameState)setStatus("Black to move");
+  }finally{typing(false);setBusy(false);undoBtn.disabled=history.length===0||busy;}
+}
+document.getElementById("moveForm").addEventListener("submit",e=>{
+  e.preventDefault();const value=input.value.trim();if(!value)return;input.value="";submitMove(value);
+});
+document.getElementById("newGame").addEventListener("click",startGame);
+document.getElementById("clear").addEventListener("click",()=>{chat.innerHTML="";addMessage("ai","Chat cleared. Your current game is still in progress.");});
+undoBtn.addEventListener("click",()=>{
+  if(busy||!history.length)return;
+  gameState=history.pop();gameOver=false;setStatus("Black to move");
+  addMessage("ai","The previous Black-and-White turn has been undone. Enter Black's move again.");
+  setBusy(false);undoBtn.disabled=history.length===0;
+});
+startGame();
+</script>
+</body>
+</html>
